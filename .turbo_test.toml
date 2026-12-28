@@ -65,30 +65,14 @@ step migrate npx prisma migrate deploy
 step generate npx prisma generate
 step playwright npx playwright install chromium
 step build npm run build
-cp -r .next/static .next/standalone/.next/static
-cp -r public .next/standalone/public
 
-# Same entry point and bind address as the Docker image (output: 'standalone').
-(cd .next/standalone && HOSTNAME=0.0.0.0 PORT=3000 NODE_ENV=production \
-  nohup node server.js > /tmp/spliit-server.log 2>&1 &)
-app_ready=0
-for i in $(seq 1 60); do
-  if curl -fsS -o /dev/null http://localhost:3000/api/health/readiness 2>/dev/null; then
-    app_ready=1; break
-  fi
-  sleep 1
-done
-if [ "$app_ready" != 1 ]; then
-  echo "!! app not ready after 60s. Last readiness response:"
-  curl -sS -i http://localhost:3000/api/health/readiness 2>&1 | head -n 20 || true
-  echo "!! server log:"
-  tail -n 60 /tmp/spliit-server.log
-  exit 1
-fi
+# Boot the app once here so a broken build fails setup rather than every file.
+# Turbo Test stops it when setup exits; each test command restarts it as needed.
+bash scripts/turbo-test.sh server
 echo "==> app ready"
 '''
 
 [test_run.default]
-command = "npx playwright test --workers=1 --retries=0"
+command = "bash scripts/turbo-test.sh test"
 files = "e2e/**/*.spec.ts"
 retries = 1
