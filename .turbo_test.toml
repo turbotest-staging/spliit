@@ -13,44 +13,79 @@ POSTGRES_PRISMA_URL = "postgresql://postgres@127.0.0.1:5432/spliit_e2e"
 POSTGRES_URL_NON_POOLING = "postgresql://postgres@127.0.0.1:5432/spliit_e2e"
 E2E_BASE_URL = "http://localhost:3000"
 
+# Only pull the Postgres image here. Starting the container here would bake a
+# half-initialised data directory into the machine image (the snapshot is taken
+# mid-initdb), which then never accepts connections on the test machines.
 [base_image]
 commands = '''
 mise use --global node@24
-docker run -d --name postgres --restart unless-stopped \
-  -p 127.0.0.1:5432:5432 \
-  -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=spliit_e2e \
-  postgres:17-alpine -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+docker pull postgres:17-alpine
 '''
 
 [before_test_run]
 commands = '''
 set -euo pipefail
-docker start postgres >/dev/null 2>&1 || true
+
+# Keep the setup output short: the check only shows the start of it, so a
+# failure late in setup was being cut off. Each step logs to a file and prints
+# its tail only when it fails.
+step() {
+  local name="$1"; shift
+  echo "==> $name"
+  if ! "$@" > "/tmp/setup-$name.log" 2>&1; then
+    echo "!! $name failed:"
+    tail -n 60 "/tmp/setup-$name.log"
+    return 1
+  fi
+}
+
+# A fresh database on every machine, same flags as compose.e2e.yaml.
+docker rm -f postgres >/dev/null 2>&1 || true
+docker run -d --name postgres \
+  -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=spliit_e2e \
+  postgres:17-alpine -c fsync=off -c synchronous_commit=off -c full_page_writes=off >/dev/null
+pg_ready=0
 for i in $(seq 1 60); do
-  docker exec postgres pg_isready -U postgres -d spliit_e2e >/dev/null 2>&1 && break
+  if docker exec postgres pg_isready -h 127.0.0.1 -U postgres -d spliit_e2e >/dev/null 2>&1; then
+    pg_ready=1; break
+  fi
   sleep 1
 done
-docker exec postgres pg_isready -U postgres -d spliit_e2e
+if [ "$pg_ready" != 1 ]; then
+  echo "!! postgres not ready after 60s:"
+  docker logs --tail 60 postgres 2>&1
+  exit 1
+fi
+echo "==> postgres ready"
 
 # --ignore-scripts: postinstall runs migrate + generate, done explicitly below.
-npm ci --ignore-scripts
-npx prisma migrate deploy
-npx prisma generate
-npx playwright install chromium
-
-npm run build
+step npm-ci npm ci --ignore-scripts --no-audit --no-fund
+step migrate npx prisma migrate deploy
+step generate npx prisma generate
+step playwright npx playwright install chromium
+step build npm run build
 cp -r .next/static .next/standalone/.next/static
 cp -r public .next/standalone/public
 
-# Same entry point as the Docker image (output: 'standalone').
-(cd .next/standalone && HOSTNAME=:: PORT=3000 NODE_ENV=production \
+# Same entry point and bind address as the Docker image (output: 'standalone').
+(cd .next/standalone && HOSTNAME=0.0.0.0 PORT=3000 NODE_ENV=production \
   nohup node server.js > /tmp/spliit-server.log 2>&1 &)
+app_ready=0
 for i in $(seq 1 60); do
-  curl -fsS http://127.0.0.1:3000/api/health/readiness >/dev/null 2>&1 && exit 0
+  if curl -fsS -o /dev/null http://localhost:3000/api/health/readiness 2>/dev/null; then
+    app_ready=1; break
+  fi
   sleep 1
 done
-cat /tmp/spliit-server.log
-exit 1
+if [ "$app_ready" != 1 ]; then
+  echo "!! app not ready after 60s. Last readiness response:"
+  curl -sS -i http://localhost:3000/api/health/readiness 2>&1 | head -n 20 || true
+  echo "!! server log:"
+  tail -n 60 /tmp/spliit-server.log
+  exit 1
+fi
+echo "==> app ready"
 '''
 
 [test_run.default]
