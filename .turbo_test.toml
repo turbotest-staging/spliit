@@ -1,0 +1,59 @@
+# Turbo Test: runs the Playwright suite in e2e/ one spec file per worker.
+# See https://turbo-test.com/setup.md
+#
+# Unlike scripts/e2e.sh (which builds the app image with docker compose), each
+# machine builds and starts the app natively against a Postgres container --
+# same app, same database, without a Docker image build per machine.
+
+[env]
+CI = true
+NEXT_TELEMETRY_DISABLED = 1
+CHECKPOINT_DISABLE = 1
+POSTGRES_PRISMA_URL = "postgresql://postgres@127.0.0.1:5432/spliit_e2e"
+POSTGRES_URL_NON_POOLING = "postgresql://postgres@127.0.0.1:5432/spliit_e2e"
+E2E_BASE_URL = "http://localhost:3000"
+
+[base_image]
+commands = '''
+mise use --global node@24
+docker run -d --name postgres --restart unless-stopped \
+  -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=spliit_e2e \
+  postgres:17-alpine -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+'''
+
+[before_test_run]
+commands = '''
+set -euo pipefail
+docker start postgres >/dev/null 2>&1 || true
+for i in $(seq 1 60); do
+  docker exec postgres pg_isready -U postgres -d spliit_e2e >/dev/null 2>&1 && break
+  sleep 1
+done
+docker exec postgres pg_isready -U postgres -d spliit_e2e
+
+# --ignore-scripts: postinstall runs migrate + generate, done explicitly below.
+npm ci --ignore-scripts
+npx prisma migrate deploy
+npx prisma generate
+npx playwright install chromium
+
+npm run build
+cp -r .next/static .next/standalone/.next/static
+cp -r public .next/standalone/public
+
+# Same entry point as the Docker image (output: 'standalone').
+(cd .next/standalone && HOSTNAME=:: PORT=3000 NODE_ENV=production \
+  nohup node server.js > /tmp/spliit-server.log 2>&1 &)
+for i in $(seq 1 60); do
+  curl -fsS http://127.0.0.1:3000/api/health/readiness >/dev/null 2>&1 && exit 0
+  sleep 1
+done
+cat /tmp/spliit-server.log
+exit 1
+'''
+
+[test_run.default]
+command = "npx playwright test --workers=1 --retries=0"
+files = "e2e/**/*.spec.ts"
+retries = 1
