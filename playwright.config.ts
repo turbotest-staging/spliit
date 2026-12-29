@@ -9,7 +9,7 @@ import { defineConfig, devices } from '@playwright/test'
 export default defineConfig({
   testDir: './e2e',
   outputDir: './test-results',
-  fullyParallel: true,
+  fullyParallel: !process.env.PW_FILE_GROUPS,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   // A single `next start` process serves every worker; too many just adds

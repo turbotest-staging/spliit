@@ -1,0 +1,48 @@
+# Measures how Playwright's --shard splits this suite (turbotest/turbotest#114).
+# count: Playwright's default split (fullyParallel). file: fullyParallel off.
+# duration: shard-by-duration.ts with measure/timings.json. single: no sharding.
+name: Sharding measurement
+on:
+  push:
+    branches: [sharding-measurement]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: ${{ matrix.mode }} ${{ matrix.shard }}/${{ matrix.total }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [count, file, duration]
+        shard: [1, 2, 3, 4]
+        total: [4]
+        include:
+          - { mode: single, shard: 1, total: 1 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - run: ./scripts/e2e.sh up
+      - name: Use recorded timings
+        if: matrix.mode == 'duration' && hashFiles('measure/timings.json') != ''
+        run: cp measure/timings.json timings.json
+      - name: Run Playwright tests
+        env:
+          PW_FILE_GROUPS: ${{ matrix.mode == 'file' && '1' || '' }}
+        run: npx playwright test --shard=${{ matrix.shard }}/${{ matrix.total }} --reporter=list,./shard-by-duration.ts
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: timings-${{ matrix.mode }}-${{ matrix.shard }}
+          path: timings-*.json
+      - if: always()
+        run: ./scripts/e2e.sh down
