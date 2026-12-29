@@ -24,6 +24,7 @@ jobs:
         include:
           - { mode: single, shard: 1, total: 1 }
     steps:
+      - run: lscpu | grep -E 'Model name|^CPU\(s\)'
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
