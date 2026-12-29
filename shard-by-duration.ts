@@ -17,7 +17,9 @@ export default class ShardByDuration implements Reporter {
 
     // Tests in a parallel suite can go to any shard; the rest stay with their file.
     const groups = new Map<string, { tests: TestCase[]; ms: number }>()
+    const fixed = new Set(config.projects.flatMap((p) => [...p.dependencies, ...(p.teardown ? [p.teardown] : [])]))
     for (const test of suite.allTests()) {
+      if (fixed.has(test.parent.project()?.name ?? '')) continue
       const id = testRun.mode(test.parent) === 'parallel' ? key(test) : test.titlePath().slice(1, 3).join(' › ')
       const group = groups.get(id) ?? { tests: [], ms: 0 }
       group.tests.push(test)
