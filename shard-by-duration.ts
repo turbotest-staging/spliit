@@ -13,7 +13,8 @@ export default class ShardByDuration implements Reporter {
     if (!config.shard || !fs.existsSync('timings.json')) return
     const recorded: Record<string, number> = JSON.parse(fs.readFileSync('timings.json', 'utf8'))
     const known = Object.values(recorded)
-    const unknown = known.length ? known.reduce((a, b) => a + b, 0) / known.length : 1
+    if (!known.length) return
+    const unknown = known.reduce((a, b) => a + b, 0) / known.length
 
     // Tests in a parallel suite can go to any shard; the rest stay with their file.
     const groups = new Map<string, { tests: TestCase[]; ms: number }>()

@@ -1,4 +1,4 @@
-# The workflow from the turbotest/turbotest#114 article, with spliit's setup steps.
+# The workflow from the turbotest/turbotest#114 article, with spliit's setup steps in place of its comments.
 name: Sharded e2e
 on:
   push:
@@ -9,7 +9,22 @@ permissions:
   contents: read
 
 jobs:
+  timings:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/cache/restore@v6
+        with:
+          path: timings.json
+          key: playwright-timings-${{ github.run_id }}
+          restore-keys: playwright-timings-
+      - run: test -f timings.json || echo '{}' > timings.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: timings
+          path: timings.json
+
   e2e:
+    needs: timings
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -24,11 +39,9 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npx playwright install --with-deps chromium
       - run: ./scripts/e2e.sh up
-      - uses: actions/cache/restore@v6
+      - uses: actions/download-artifact@v8
         with:
-          path: timings.json
-          key: playwright-timings-${{ github.run_id }}
-          restore-keys: playwright-timings-
+          name: timings
       - run: npx playwright test --shard=${{ matrix.shard }}/4 --reporter=blob,./shard-by-duration.ts
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
