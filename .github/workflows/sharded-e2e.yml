@@ -1,0 +1,66 @@
+# The workflow from the turbotest/turbotest#114 article, with spliit's setup steps.
+name: Sharded e2e
+on:
+  push:
+    branches: [sharding-measurement]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - run: ./scripts/e2e.sh up
+      - uses: actions/cache/restore@v6
+        with:
+          path: timings.json
+          key: playwright-timings-${{ github.run_id }}
+          restore-keys: playwright-timings-
+      - run: npx playwright test --shard=${{ matrix.shard }}/4 --reporter=blob,./shard-by-duration.ts
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: shard-${{ matrix.shard }}
+          path: |
+            blob-report
+            timings-*.json
+
+  merge:
+    needs: e2e
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: shard-*
+          merge-multiple: true
+          path: shards
+      - run: npx playwright merge-reports --reporter html shards/blob-report
+      - run: jq -s add shards/timings-*.json > timings.json
+      - uses: actions/cache/save@v6
+        with:
+          path: timings.json
+          key: playwright-timings-${{ github.run_id }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: playwright-report
