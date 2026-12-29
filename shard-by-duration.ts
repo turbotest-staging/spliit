@@ -1,16 +1,6 @@
-// Splits a sharded run by recorded test durations instead of test count.
-// Reads timings.json (test -> milliseconds) when it exists; without it,
-// Playwright shards as usual. Either way, writes this run's durations to
-// timings-<shard>.json for the next run.
+// shard-by-duration.ts
 import fs from 'node:fs'
-import type {
-  FullConfig,
-  Reporter,
-  Suite,
-  TestCase,
-  TestResult,
-  TestRun,
-} from '@playwright/test/reporter'
+import type { FullConfig, Reporter, Suite, TestCase, TestResult, TestRun } from '@playwright/test/reporter'
 
 const key = (test: TestCase) => test.titlePath().filter(Boolean).join(' › ')
 
